@@ -1,5 +1,6 @@
 """Проверка выката шимов: каждая страница и каждая картинка глазами краулера."""
 import re
+import sys
 import time
 import urllib.request
 from urllib.parse import urlparse
@@ -90,5 +91,7 @@ if bad:
     print(f"ПРОБЛЕМ: {len(bad)}")
     for b in bad:
         print("  -", b)
+    # Ненулевой код - чтобы ночной прогон в GitHub Actions упал и был виден красным.
+    sys.exit(1)
 else:
     print("ВСЁ ЧИСТО: страницы и картинки на месте, noindex стоит, canonical и refresh нет")

@@ -1,0 +1,78 @@
+# Ночное автообновление og-шимов для превью в Telegram.
+#
+# Зачем: шимы раньше собирались руками, и после июля новые статьи остались
+# без карточки (к 10.12.2026 - 25 страниц из 61). Теперь каждую ночь:
+#   1. генератор сверяется с sitemap апекса и пересобирает шимы,
+#      докачивает новые og-картинки на www;
+#   2. изменения коммитятся сюда - GitHub Pages выкатывает их сам;
+#   3. после выката проверялка смотрит все страницы глазами краулера Telegram.
+# Если что-то сломалось (апекс недоступен, у страницы пропал noindex и т.п.),
+# прогон падает и помечается красным на вкладке Actions.
+
+name: og-шимы - ночное обновление
+
+on:
+  schedule:
+    - cron: "43 20 * * *"   # 23:43 МСК, 03:43 по Вьетнаму
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "tools/**"
+      - ".github/workflows/shims.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shims
+  cancel-in-progress: false
+
+jobs:
+  shims:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Собрать шимы по sitemap апекса
+        run: python3 tools/build_shims.py
+
+      - name: Закоммитить новые и изменённые шимы
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "Изменений нет"
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+          else
+            git diff --cached --stat
+            git commit -m "og-шимы: ночное обновление по sitemap"
+            git pull --rebase origin main
+            git push origin HEAD:main
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # В публичном репо GitHub выключает расписание после 60 дней без
+      # активности. Если новых статей долго нет, раз в 45 дней ставим
+      # пустую отметку, чтобы ночной прогон не заснул.
+      - name: Отметка активности для расписания
+        if: steps.commit.outputs.pushed == 'false'
+        run: |
+          git fetch --depth=1 origin main
+          last=$(git log -1 --format=%ct origin/main)
+          days=$(( ($(date +%s) - last) / 86400 ))
+          echo "Дней с последнего коммита: $days"
+          if [ "$days" -ge 45 ]; then
+            git commit --allow-empty -m "Плановая отметка: ночное обновление живо"
+            git push origin HEAD:main
+          fi
+
+      - name: Дождаться выката GitHub Pages
+        if: steps.commit.outputs.pushed == 'true'
+        run: sleep 150
+
+      - name: Проверить все страницы глазами краулера Telegram
+        run: python3 tools/verify_shims.py
